@@ -94,6 +94,20 @@ Você escolhe a responsabilidade de cada uma e pode continuar cadastrando outras
 Nada é gravado como despesa finalizada até clicar em <b>FINALIZAR LANÇAMENTO</b>.
 </div>
 
+<div class="card no-print" style="border:2px solid #2563eb;background:#f8fbff;margin:15px 0">
+<h3>Importar venda do Sistema de Vendas</h3>
+<p>Informe ou leia o número da venda pelo leitor de código de barras. Os produtos serão apresentados individualmente para você definir a responsabilidade.</p>
+<div class="formgrid">
+<div><label>Número da venda / código de barras<input id="importVendaNumero" inputmode="numeric" placeholder="Leia ou digite o número" onkeydown="if(event.key==='Enter'){event.preventDefault();buscarVendaParaImportar()}"></label></div>
+<div><label>Fornecedor / mercado<select id="importFornecedor"></select></label></div>
+<div><label>Categoria<select id="importCategoria"></select></label></div>
+<div class="full"><label>Observação<textarea id="importObs" placeholder="Observação desta compra/venda (opcional)"></textarea></label></div>
+</div>
+<div class="actions"><button type="button" onclick="buscarVendaParaImportar()">🔎 Buscar venda</button><button type="button" class="sec" onclick="atualizarOpcoesImportacao()">↻ Atualizar categorias e fornecedores</button></div>
+<div id="importVendaStatus" class="status" role="status"></div>
+<div id="importVendaItens" class="tabela"></div>
+<div class="actions"><button type="button" class="green" onclick="adicionarVendaImportadaAoLancamento()">＋ Adicionar itens ao lançamento</button></div>
+</div>
 <div id="pendentesResumo" style="margin:15px 0;font-size:17px"></div>
 
 <div class="tabela-responsiva">
@@ -101,7 +115,7 @@ Nada é gravado como despesa finalizada até clicar em <b>FINALIZAR LANÇAMENTO<
 <thead>
 <tr>
 <th>Data</th><th>Fornecedor</th><th>Produto</th><th>Quantidade</th><th>Total</th>
-<th>Responsabilidade</th><th>José</th><th>Willian</th><th>Ação</th>
+<th>Responsabilidade</th><th>José</th><th>Willian</th><th>Observação</th><th>Ação</th>
 </tr>
 </thead>
 <tbody id="pendentesBody"></tbody>
@@ -262,7 +276,7 @@ function mostrar(id){
  if(id==="relatorios"){montarMeses();renderRelatorio();}
  if(id==="resumo")renderResumo();
  if(id==="nova"){carregarFornecedores();carregarProdutosVendas();}
- if(id==="lancamento")renderLancamento();
+ if(id==="lancamento"){atualizarOpcoesImportacao();renderLancamento();}
 }
 function ajustarResponsabilidade(){
  const r=document.getElementById("responsabilidade").value;
@@ -630,7 +644,7 @@ function backup(){
  const dados={despesas,historico,fornecedores:lerFornecedores(),lancamentos:lerLancamentos(),geradoEm:new Date().toISOString(),versao:"2.0"};
  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(dados,null,2)],{type:"application/json"}));a.download="backup_despesas_"+hoje()+".json";a.click();
 }
-carregarFornecedores();carregarProdutosVendas();limparFormulario();renderPainel();
+carregarFornecedores();carregarProdutosVendas();limparFormulario();atualizarOpcoesImportacao();renderPainel();
 window.addEventListener("storage",function(e){if(e.key===CHAVE_VENDAS_ATUAL||e.key===CHAVE_VENDAS_ANTIGA)carregarProdutosVendas()});
 window.addEventListener("focus",carregarProdutosVendas);
 
@@ -668,6 +682,53 @@ function limparLancamento(){
  }
 }
 
+let vendaSelecionadaImportacao=null;
+function atualizarOpcoesImportacao(){
+ const fs=document.getElementById('importFornecedor'), cs=document.getElementById('importCategoria');
+ if(fs){const old=fs.value;fs.innerHTML='';lerFornecedores().sort((a,b)=>a.localeCompare(b,'pt-BR')).forEach(x=>{const o=document.createElement('option');o.value=x;o.textContent=x;fs.appendChild(o)});fs.value=[...fs.options].some(o=>o.value===old)?old:(fs.options[0]?.value||'');}
+ if(cs){const old=cs.value;cs.innerHTML='';[...document.getElementById('categoria').options].map(o=>o.value||o.textContent).filter(Boolean).forEach(x=>{const o=document.createElement('option');o.value=x;o.textContent=x;cs.appendChild(o)});cs.value=[...cs.options].some(o=>o.value===old)?old:(cs.options[0]?.value||'SUPERMERCADO');}
+}
+function itensDaVendaImportada(v){return Array.isArray(v?.itens)?v.itens:(Array.isArray(v?.items)?v.items:[])}
+function valorItemVendaImportada(i){const q=Number(i.quantidade)||1;return Number(i.total_item??i.subtotal??i.valor_total??(Number(i.preco??i.valor??i.preco_unitario??0)*q))||0}
+async function buscarVendaParaImportar(){
+ const status=document.getElementById('importVendaStatus'), box=document.getElementById('importVendaItens');
+ const n=document.getElementById('importVendaNumero').value.trim();
+ if(!n){alert('Digite ou leia o número da venda.');return;}
+ status.textContent='Consultando vendas no Firebase…';box.innerHTML='';vendaSelecionadaImportacao=null;
+ try{
+  const fb=await window.firebaseDespesasReady;if(!fb)throw new Error('Firebase não está disponível. Entre no sistema e tente novamente.');
+  const snap=await fb.get(fb.ref(fb.db,'sistema_vendas'));if(!snap.exists())throw new Error('Não foram encontrados dados do Sistema de Vendas.');
+  const dados=snap.val()||{};const vendas=Array.isArray(dados.vendas)?dados.vendas:Object.values(dados.vendas||{});
+  const v=vendas.find(x=>String(x.numero??'')===n||String(x.id??'')===n);
+  if(!v)throw new Error('Venda não encontrada. Confira o número informado.');
+  const itens=itensDaVendaImportada(v);if(!itens.length)throw new Error('A venda foi localizada, mas não contém itens reconhecíveis.');
+  const identificador=String(v.id??v.numero??n);
+  const duplicada=[...lerLancamentos(),...despesas,...historico].some(x=>String(x.origemVendaId??'')===identificador || (String(x.origemVendaNumero??'')===String(v.numero??n) && x.origemVendaSistema==='sistema_vendas'));
+  if(duplicada)throw new Error('Esta venda já foi importada ou já consta entre as despesas. A importação duplicada foi bloqueada.');
+  vendaSelecionadaImportacao={venda:v,itens,identificador};
+  const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  box.innerHTML='<table style="min-width:900px"><thead><tr><th>Produto</th><th>Qtd.</th><th>Valor</th><th>Responsabilidade</th><th>José (R$)</th><th>Willian (R$)</th></tr></thead><tbody>'+itens.map((it,i)=>{const q=Number(it.quantidade)||1,tot=valorItemVendaImportada(it),id='imp_'+i;return `<tr><td>${esc(it.nome??it.produto??it.name??('Produto '+(i+1)))}</td><td>${q}</td><td>${dinheiroSeguro(tot)}</td><td><select id="${id}_resp" onchange="ajustarItemImportado(${i})"><option value="JOSÉ">José</option><option value="DIVIDIDO">Dividido igual</option><option value="PARCIAL">Parcial</option><option value="WILLIAN">Willian</option></select></td><td><input id="${id}_j" type="number" min="0" step="0.01" value="${tot.toFixed(2)}" oninput="validarParcialImportado(${i})"></td><td><input id="${id}_w" type="number" min="0" step="0.01" value="0.00" oninput="validarParcialImportado(${i})"></td></tr>`}).join('')+'</tbody></table>';
+  status.textContent=`Venda nº ${v.numero??n} localizada. ${itens.length} item(ns) para conferência.`;
+ }catch(e){status.textContent=e.message||'Não foi possível consultar a venda.';}
+}
+function ajustarItemImportado(i){const v=vendaSelecionadaImportacao?.itens?.[i];if(!v)return;const t=valorItemVendaImportada(v),r=document.getElementById('imp_'+i+'_resp').value,j=document.getElementById('imp_'+i+'_j'),w=document.getElementById('imp_'+i+'_w');if(r==='JOSÉ'){j.value=t.toFixed(2);w.value='0.00'}else if(r==='WILLIAN'){j.value='0.00';w.value=t.toFixed(2)}else if(r==='DIVIDIDO'){j.value=(t/2).toFixed(2);w.value=(t-Number(j.value)).toFixed(2)}else{j.value='0.00';w.value=t.toFixed(2)}}
+function validarParcialImportado(i){const r=document.getElementById('imp_'+i+'_resp');if(r&&r.value!=='PARCIAL')r.value='PARCIAL'}
+function adicionarVendaImportadaAoLancamento(){
+ if(!vendaSelecionadaImportacao){alert('Busque uma venda antes de importar.');return;}
+ const {venda:v,itens,identificador}=vendaSelecionadaImportacao;
+ const fornecedor=document.getElementById('importFornecedor').value,categoria=document.getElementById('importCategoria').value,obs=document.getElementById('importObs').value.trim();
+ if(!fornecedor||!categoria){alert('Selecione o fornecedor e a categoria.');return;}
+ const novos=[];
+ for(let i=0;i<itens.length;i++){
+  const it=itens[i],total=valorItemVendaImportada(it),j=Number(document.getElementById('imp_'+i+'_j').value)||0,w=Number(document.getElementById('imp_'+i+'_w').value)||0,resp=document.getElementById('imp_'+i+'_resp').value;
+  if(total<=0||Math.abs(j+w-total)>0.01){alert('Confira a divisão de valores do item '+(i+1)+'. José + Willian precisa ser igual ao total do item.');return;}
+  novos.push({idPendente:'venda_'+identificador+'_'+i+'_'+Date.now(),data:(v.data||v.dataVenda||v.data_venda||'').slice(0,10)||(v.timestampz||v.timestamp?new Date(v.timestampz||v.timestamp).toISOString().slice(0,10):hoje()),fornecedor,nota:String(v.numero??identificador),categoria,produto:String(it.nome??it.produto??it.name??('Produto '+(i+1))),produtoId:String(it.produto_id??it.produtoId??it.id??''),quantidade:Number(it.quantidade)||1,valor:total,responsabilidade:resp,valorJose:j,valorWillian:w,obs,origemVendaSistema:'sistema_vendas',origemVendaId:identificador,origemVendaNumero:String(v.numero??identificador),criadoEm:new Date().toISOString()});
+ }
+ const lista=lerLancamentos();lista.push(...novos);salvarLancamentos(lista);
+ document.getElementById('importVendaStatus').textContent=`${novos.length} item(ns) adicionados ao lançamento. Revise e finalize normalmente.`;
+ document.getElementById('importVendaItens').innerHTML='';document.getElementById('importVendaNumero').value='';document.getElementById('importObs').value='';vendaSelecionadaImportacao=null;
+}
+
 function renderLancamento(){
  const body=document.getElementById("pendentesBody");
  const resumo=document.getElementById("pendentesResumo");
@@ -694,6 +755,7 @@ function renderLancamento(){
      "<td>"+(d.responsabilidade||"")+"</td>"+
      "<td>"+dinheiroSeguro(d.valorJose)+"</td>"+
      "<td>"+dinheiroSeguro(d.valorWillian)+"</td>"+
+     "<td>"+escaparHtmlComprovante(d.obs||"")+"</td>"+
      '<td><button onclick="removerLancamento('+i+')" class="sec">Excluir</button></td>';
 
    body.appendChild(tr);
@@ -733,7 +795,7 @@ function imprimirComprovanteLancamento(){
   <td>${escaparHtmlComprovante(d.fornecedor)}</td><td>${escaparHtmlComprovante(d.nota||"—")}</td>
   <td>${escaparHtmlComprovante(d.produto)}</td><td class="num">${Number(d.quantidade)||1}</td>
   <td class="num">${dinheiroSeguro(d.valor)}</td><td>${escaparHtmlComprovante(d.responsabilidade||"")}</td>
-  <td class="num">${dinheiroSeguro(d.valorJose)}</td><td class="num">${dinheiroSeguro(d.valorWillian)}</td>
+  <td class="num">${dinheiroSeguro(d.valorJose)}</td><td class="num">${dinheiroSeguro(d.valorWillian)}</td><td>${escaparHtmlComprovante(d.obs||"—")}</td>
  </tr>`).join("");
  const win=window.open("","_blank");
  if(!win){alert("Permita pop-ups para imprimir o comprovante.");return;}
@@ -754,7 +816,7 @@ function imprimirComprovanteLancamento(){
  <div class="dados"><div class="campo"><b>EMITIDO EM:</b> ${dataEmissao}</div><div class="campo"><b>QUANTIDADE DE ITENS:</b> ${lista.length}</div>
  <div class="campo"><b>PARTICIPANTE:</b> WILLIAN ALVES DE SIQUEIRA</div><div class="campo"><b>COPARTICIPANTE:</b> JOSE GERALDO DE SIQUEIRA</div></div>
  <div class="faixa">RELAÇÃO DISCRIMINADA DAS DESPESAS</div>
- <table><thead><tr><th>Item</th><th>Data</th><th>Fornecedor</th><th>Nota</th><th>Produto</th><th>Qtd.</th><th>Valor</th><th>Responsabilidade</th><th>José</th><th>Willian</th></tr></thead><tbody>${linhas}</tbody></table>
+ <table><thead><tr><th>Item</th><th>Data</th><th>Fornecedor</th><th>Nota</th><th>Produto</th><th>Qtd.</th><th>Valor</th><th>Responsabilidade</th><th>José</th><th>Willian</th><th>Observação</th></tr></thead><tbody>${linhas}</tbody></table>
  <div class="totais"><div>TOTAL GERAL<br>${dinheiroSeguro(total)}</div><div>PARTE DE JOSÉ<br>${dinheiroSeguro(jose)}</div><div>PARTE DE WILLIAN<br>${dinheiroSeguro(willian)}</div></div>
  <div class="pix">ACERTO VIA PIX<br>JOSÉ GERALDO DE SIQUEIRA deverá devolver a WILLIAN ALVES DE SIQUEIRA:<br>${dinheiroSeguro(jose)}</div>
  <div class="assinaturas"><div class="linha">WILLIAN ALVES DE SIQUEIRA<br>Responsável pelas despesas</div><div class="linha">JOSE GERALDO DE SIQUEIRA<br>Coparticipante das despesas</div></div>
@@ -792,7 +854,10 @@ function finalizarLancamento(){
      valorJose:Number(item.valorJose)||0,
      valorWillian:Number(item.valorWillian)||0,
      obs:item.obs||"",
-     criadoEm:item.criadoEm
+     criadoEm:item.criadoEm,
+     origemVendaSistema:item.origemVendaSistema||"",
+     origemVendaId:item.origemVendaId||"",
+     origemVendaNumero:item.origemVendaNumero||""
    };
 
    somaJose+=registro.valorJose;
