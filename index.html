@@ -36,6 +36,7 @@ th{background:#e5e7eb}
 .nota-total{font-size:18px;font-weight:bold;text-align:right;margin-top:10px}
 .aviso{padding:12px;border:1px solid #f0c36d;background:#fff7e6;border-radius:7px;margin:10px 0}
 .status{font-size:14px;margin-top:8px}
+.paginacao{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin:16px 0}.paginacao button:disabled{opacity:.45;cursor:not-allowed}.pagina-info{font-weight:bold;padding:8px}
 @media(max-width:850px){.formgrid{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:550px){.formgrid{grid-template-columns:1fr}nav button{flex:1 1 45%}}
 @media print{
@@ -56,7 +57,9 @@ body{background:#fff}.container{max-width:none;margin:0;padding:0}.card{box-shad
 <h2>Acesso ao Sistema de Despesas</h2>
 <p>Entre com o e-mail e a senha cadastrados no Firebase Authentication.</p>
 <label>E-mail<input id="loginEmail" type="email" autocomplete="username" placeholder="Seu e-mail"></label>
-<label style="margin-top:12px">Senha<input id="loginSenha" type="password" autocomplete="current-password" placeholder="Sua senha"></label>
+<label style="margin-top:12px">Senha</label>
+<div style="display:flex;gap:8px;align-items:center;margin-top:5px"><input id="loginSenha" type="password" autocomplete="current-password" placeholder="Sua senha" style="margin:0;flex:1"><button type="button" class="sec" id="btnMostrarSenha" onclick="alternarVisualizacaoSenha()" style="white-space:nowrap">👁 Visualizar</button></div>
+<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-weight:normal"><input id="lembrarEmail" type="checkbox" style="width:auto;margin:0"> Lembrar meu e-mail neste dispositivo</label>
 <div class="actions"><button type="button" onclick="entrarFirebase()">Entrar</button><button type="button" class="sec" onclick="recuperarSenhaFirebase()">Esqueci minha senha</button></div>
 <div id="loginMsg" class="status" role="status"></div>
 </section>
@@ -83,6 +86,17 @@ body{background:#fff}.container{max-width:none;margin:0;padding:0}.card{box-shad
 <div class="stat"><h3>Total Willian</h3><div id="sWillian" class="valor">R$ 0,00</div></div>
 </div>
 <div class="aviso">Cada despesa finalizada é gravada no histórico permanente. Excluir uma despesa da lista operacional não apaga o registro histórico.</div>
+<div class="card" style="margin-top:18px">
+<h3>Percentual mensal das despesas</h3>
+<div class="formgrid">
+ <div><label>Data inicial<input id="painelDataInicial" type="date"></label></div>
+ <div><label>Mês para visualizar<select id="painelMes"></select></label></div>
+ <div><label>Salário mínimo de referência (R$)<input id="painelSalario" type="number" min="1" step="0.01" value="1621"></label></div>
+</div>
+<div id="painelPercentuais" class="grid" style="margin-top:12px"></div>
+<div style="height:320px;margin-top:18px"><canvas id="graficoDespesasMensais" style="width:100%;height:100%"></canvas></div>
+<p class="quantidade-ajuda">Percentual calculado sobre o salário de referência informado. Os dados considerados são as despesas finalizadas no histórico.</p>
+</div>
 </section>
 
 
@@ -138,19 +152,7 @@ Nada é gravado como despesa finalizada até clicar em <b>FINALIZAR LANÇAMENTO<
 <h2 id="tituloNova">Nova Despesa</h2>
 <div class="formgrid">
 <div><label>Data da despesa<input id="data" type="date"></label></div>
-<div><label>Fornecedor</label><div class="fornecedor-row"><select id="fornecedor"></select><button type="button" onclick="cadastrarFornecedor()" style="white-space:nowrap;background:#f0ad00;color:#222">＋ Novo</button></div><div class="quantidade-ajuda">Você pode cadastrar novos fornecedores.</div>
-<!-- fornecedor dinâmico -->
-<select id="fornecedor_antigo_inativo" style="display:none"></select>
-<!-- fornecedores carregados pelo sistema -->
-<option>SUPERMERCADO BOA OPÇÃO</option>
-<option>UNIEPAZ</option>
-<option>FIBROM</option>
-<option>SAAE</option>
-<option>CEMIG</option>
-<option>ADILSON</option>
-<option>OUTROS MERCADOS</option>
-</select>
-</label></div>
+<div><label>Fornecedor</label><div class="fornecedor-row"><select id="fornecedor"></select><button type="button" onclick="cadastrarFornecedor()" style="white-space:nowrap;background:#f0ad00;color:#222">＋ Novo</button></div><div class="quantidade-ajuda">Você pode cadastrar novos fornecedores.</div></div>
 <div><label>Nota fiscal<input id="nota" value="012345" placeholder="Número da nota"></label></div>
 <div><label>Categoria<select id="categoria"><option>SUPERMERCADO</option><option>ALIMENTAÇÃO</option><option>CASA</option><option>TRANSPORTE</option><option>SAÚDE</option><option>OUTROS</option></select></label></div>
 <div><label>Descrição / produto</label>
@@ -183,7 +185,7 @@ Nada é gravado como despesa finalizada até clicar em <b>FINALIZAR LANÇAMENTO<
 <section id="despesas" class="card oculto">
 <h2>Despesas registradas</h2>
 <div class="actions no-print">
-<input id="busca" oninput="renderDespesas()" placeholder="Pesquisar fornecedor, produto, nota ou categoria..." style="max-width:500px">
+<input id="busca" oninput="paginaDespesasAtual=1;renderDespesas()" placeholder="Pesquisar fornecedor, produto, nota ou categoria..." style="max-width:500px">
 </div>
 <div id="listaDespesas"></div>
 </section>
@@ -271,7 +273,7 @@ function salvar(){localStorage.setItem(KEY,JSON.stringify(despesas));localStorag
 function mostrar(id){
  document.querySelectorAll("section").forEach(s=>s.classList.add("oculto"));
  document.getElementById(id).classList.remove("oculto");
- if(id==="inicio")renderPainel();
+ if(id==="inicio"){renderPainel();requestAnimationFrame(()=>desenharGraficoMensal());}
  if(id==="despesas")renderDespesas();
  if(id==="relatorios"){montarMeses();renderRelatorio();}
  if(id==="resumo")renderResumo();
@@ -464,10 +466,17 @@ function excluir(id){
  salvar();renderDespesas();renderPainel();
 }
 function descricao(d){return `${d.produto}${d.nota?`<br><small>NF: ${d.nota}</small>`:""}`}
+let paginaDespesasAtual=1;
+const ITENS_POR_PAGINA=20;
 function renderDespesas(){
- const q=(busca.value||"").toLowerCase();
+ const campoBusca=document.getElementById("busca");
+ const q=(campoBusca?.value||"").toLowerCase();
  const lista=despesas.filter(d=>JSON.stringify(d).toLowerCase().includes(q));
- listaDespesas.innerHTML=lista.length?lista.map(d=>`<div class="nota">
+ const totalPaginas=Math.max(1,Math.ceil(lista.length/ITENS_POR_PAGINA));
+ paginaDespesasAtual=Math.min(Math.max(1,paginaDespesasAtual),totalPaginas);
+ const inicio=(paginaDespesasAtual-1)*ITENS_POR_PAGINA;
+ const pagina=lista.slice(inicio,inicio+ITENS_POR_PAGINA);
+ const conteudo=pagina.length?pagina.map(d=>`<div class="nota">
  <div class="nota-head"><b>${d.fornecedor}</b><span>${new Date(d.data+"T00:00:00").toLocaleDateString("pt-BR")}</span></div>
  <div><b>Produto:</b> ${descricao(d)}</div>
  <div><b>Categoria:</b> ${d.categoria} &nbsp; <b>Responsabilidade:</b> ${d.responsabilidade}</div>
@@ -475,7 +484,17 @@ function renderDespesas(){
  <div class="nota-total">Total: ${dinheiro(d.valor)}</div>
  <div class="actions no-print"><button onclick="editar(${d.id})">Editar</button><button class="danger" onclick="excluir(${d.id})">Excluir</button></div>
  </div>`).join(""):"<p>Nenhuma despesa encontrada.</p>";
+ const nav=lista.length?`<div class="paginacao no-print">
+ <button class="sec" onclick="irParaPaginaDespesas(1)" ${paginaDespesasAtual===1?"disabled":""}>⏮ Primeira</button>
+ <button class="sec" onclick="irParaPaginaDespesas(${paginaDespesasAtual-1})" ${paginaDespesasAtual===1?"disabled":""}>◀ Anterior</button>
+ <span class="pagina-info">Página ${paginaDespesasAtual} de ${totalPaginas} — ${lista.length} registro(s)</span>
+ <button class="sec" onclick="irParaPaginaDespesas(${paginaDespesasAtual+1})" ${paginaDespesasAtual===totalPaginas?"disabled":""}>Próxima ▶</button>
+ <button class="sec" onclick="irParaPaginaDespesas(${totalPaginas})" ${paginaDespesasAtual===totalPaginas?"disabled":""}>Última ⏭</button>
+ </div>`:"";
+ document.getElementById("listaDespesas").innerHTML=nav+conteudo+nav;
 }
+function irParaPaginaDespesas(p){paginaDespesasAtual=Math.max(1,Number(p)||1);renderDespesas();window.scrollTo({top:0,behavior:"smooth"});}
+
 function montarMeses(){
  const s=mesRel;
  const atual=s.value;
@@ -629,9 +648,55 @@ function limparRelatorioComSenha(){
 }
 
 
+function inicializarPainelMensal(){
+ const data=document.getElementById("painelDataInicial");
+ const mes=document.getElementById("painelMes");
+ const salario=document.getElementById("painelSalario");
+ if(!data||!mes||!salario)return;
+ const datas=historico.map(d=>String(d.data||"")).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+ if(!data.value)data.value=datas[0]||hoje();
+ const meses=[...new Set(historico.map(d=>doMes(d)).filter(m=>/^\d{4}-\d{2}$/.test(m)&&m>=data.value.slice(0,7)))].sort().reverse();
+ const atual=mes.value;
+ mes.innerHTML=meses.map(m=>`<option value="${m}">${new Date(m+"-01T00:00:00").toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</option>`).join("");
+ if(meses.length)mes.value=meses.includes(atual)?atual:meses[0];
+ else mes.innerHTML='<option value="">Sem despesas finalizadas</option>';
+}
+function desenharGraficoMensal(){
+ const canvas=document.getElementById("graficoDespesasMensais");
+ if(!canvas)return;
+ const ctx=canvas.getContext("2d");
+ if(!ctx)return;
+ const largura=canvas.clientWidth||800,altura=canvas.clientHeight||320;
+ const dpr=window.devicePixelRatio||1;
+ canvas.width=Math.round(largura*dpr);canvas.height=Math.round(altura*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
+ ctx.clearRect(0,0,largura,altura);
+ const inicio=document.getElementById("painelDataInicial")?.value||"0000-00-00";
+ const salario=Math.max(1,Number(document.getElementById("painelSalario")?.value)||1621);
+ const meses=[...new Set(historico.filter(d=>String(d.data||"")>=inicio).map(d=>doMes(d)).filter(m=>/^\d{4}-\d{2}$/.test(m)))].sort();
+ if(!meses.length){ctx.fillStyle="#555";ctx.font="14px Arial";ctx.fillText("Ainda não há despesas finalizadas no período.",12,28);return;}
+ const dados=meses.map(m=>({mes:m,j:historico.filter(d=>doMes(d)===m).reduce((a,d)=>a+(Number(d.valorJose)||0),0),w:historico.filter(d=>doMes(d)===m).reduce((a,d)=>a+(Number(d.valorWillian)||0),0)}));
+ const max=Math.max(100,...dados.flatMap(d=>[d.j/salario*100,d.w/salario*100]));
+ const topo=20,base=altura-48,plotH=base-topo,grupo=largura/dados.length,bar=Math.min(24,grupo*.28);
+ ctx.strokeStyle="#ddd";ctx.fillStyle="#555";ctx.font="11px Arial";
+ for(let k=0;k<=4;k++){const y=base-plotH*k/4;ctx.beginPath();ctx.moveTo(42,y);ctx.lineTo(largura-8,y);ctx.stroke();ctx.fillText((max*k/4).toFixed(0)+"%",5,y+4);}
+ dados.forEach((d,i)=>{const x=42+i*((largura-52)/dados.length)+((largura-52)/dados.length)/2;const pj=d.j/salario*100,pw=d.w/salario*100;const h1=pj/max*plotH,h2=pw/max*plotH;ctx.fillStyle="#2563eb";ctx.fillRect(x-bar-2,base-h1,bar,h1);ctx.fillStyle="#16a34a";ctx.fillRect(x+2,base-h2,bar,h2);ctx.fillStyle="#333";ctx.textAlign="center";ctx.fillText(d.mes.slice(5)+"/"+d.mes.slice(2,4),x,base+18);});
+ ctx.textAlign="left";ctx.fillStyle="#2563eb";ctx.fillRect(48,altura-17,10,10);ctx.fillStyle="#333";ctx.fillText("José",62,altura-8);ctx.fillStyle="#16a34a";ctx.fillRect(112,altura-17,10,10);ctx.fillStyle="#333";ctx.fillText("Willian",126,altura-8);
+}
+function renderPainelMensal(){
+ inicializarPainelMensal();
+ const mes=document.getElementById("painelMes")?.value;
+ const inicio=document.getElementById("painelDataInicial")?.value||"0000-00-00";
+ const salario=Math.max(1,Number(document.getElementById("painelSalario")?.value)||1621);
+ const lista=historico.filter(d=>doMes(d)===mes&&String(d.data||"")>=inicio);
+ const j=lista.reduce((a,d)=>a+(Number(d.valorJose)||0),0),w=lista.reduce((a,d)=>a+(Number(d.valorWillian)||0),0);
+ const alvo=document.getElementById("painelPercentuais");
+ if(alvo)alvo.innerHTML=`<div class="stat"><h3>José</h3><div class="valor">${dinheiro(j)}</div><b>${(j/salario*100).toFixed(2).replace(".",",")}% do salário</b></div><div class="stat"><h3>Willian</h3><div class="valor">${dinheiro(w)}</div><b>${(w/salario*100).toFixed(2).replace(".",",")}% do salário</b></div><div class="stat"><h3>Total do mês</h3><div class="valor">${dinheiro(j+w)}</div><b>${((j+w)/salario*100).toFixed(2).replace(".",",")}% do salário</b></div>`;
+ desenharGraficoMensal();
+}
 function renderPainel(){
- const t=despesas.reduce((s,d)=>s+d.valor,0),j=despesas.reduce((s,d)=>s+d.valorJose,0),w=despesas.reduce((s,d)=>s+d.valorWillian,0);
- sQtd.textContent=despesas.length;sTotal.textContent=dinheiro(t);sJose.textContent=dinheiro(j);sWillian.textContent=dinheiro(w);
+ const t=despesas.reduce((s,d)=>s+(Number(d.valor)||0),0),j=despesas.reduce((s,d)=>s+(Number(d.valorJose)||0),0),w=despesas.reduce((s,d)=>s+(Number(d.valorWillian)||0),0);
+  sQtd.textContent=despesas.length;sTotal.textContent=dinheiro(t);sJose.textContent=dinheiro(j);sWillian.textContent=dinheiro(w);
+  renderPainelMensal();
 }
 function renderResumo(){
  const t=historico.reduce((s,d)=>s+d.valor,0),j=historico.reduce((s,d)=>s+d.valorJose,0),w=historico.reduce((s,d)=>s+d.valorWillian,0);
@@ -644,6 +709,10 @@ function backup(){
  const dados={despesas,historico,fornecedores:lerFornecedores(),lancamentos:lerLancamentos(),geradoEm:new Date().toISOString(),versao:"2.0"};
  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(dados,null,2)],{type:"application/json"}));a.download="backup_despesas_"+hoje()+".json";a.click();
 }
+document.getElementById("painelDataInicial")?.addEventListener("change",renderPainelMensal);
+document.getElementById("painelMes")?.addEventListener("change",renderPainelMensal);
+document.getElementById("painelSalario")?.addEventListener("input",renderPainelMensal);
+window.addEventListener("resize",()=>{if(!document.getElementById("inicio").classList.contains("oculto"))desenharGraficoMensal()});
 carregarFornecedores();carregarProdutosVendas();limparFormulario();atualizarOpcoesImportacao();renderPainel();
 window.addEventListener("storage",function(e){if(e.key===CHAVE_VENDAS_ATUAL||e.key===CHAVE_VENDAS_ANTIGA)carregarProdutosVendas()});
 window.addEventListener("focus",carregarProdutosVendas);
@@ -718,6 +787,7 @@ function adicionarVendaImportadaAoLancamento(){
  const {venda:v,itens,identificador}=vendaSelecionadaImportacao;
  const fornecedor=document.getElementById('importFornecedor').value,categoria=document.getElementById('importCategoria').value,obs=document.getElementById('importObs').value.trim();
  if(!fornecedor||!categoria){alert('Selecione o fornecedor e a categoria.');return;}
+ if(!confirm('Confirme se o fornecedor está correto:\n\n'+fornecedor+'\n\nCategoria: '+categoria+'\n\nDeseja continuar e adicionar os itens desta venda ao lançamento?'))return;
  const novos=[];
  for(let i=0;i<itens.length;i++){
   const it=itens[i],total=valorItemVendaImportada(it),j=Number(document.getElementById('imp_'+i+'_j').value)||0,w=Number(document.getElementById('imp_'+i+'_w').value)||0,resp=document.getElementById('imp_'+i+'_resp').value;
@@ -906,10 +976,33 @@ function atualizarTelaAcesso(autenticado){
  document.getElementById("status").textContent=autenticado?"● Conectado ao Firebase":"● Aguardando autenticação";
 }
 
+const EMAIL_LOGIN_KEY="sistema_despesas_email_lembrado_v1";
+function alternarVisualizacaoSenha(){
+ const campo=document.getElementById("loginSenha"),botao=document.getElementById("btnMostrarSenha");
+ if(!campo||!botao)return;
+ const mostrar=campo.type==="password";
+ campo.type=mostrar?"text":"password";
+ botao.textContent=mostrar?"🙈 Ocultar":"👁 Visualizar";
+}
+function inicializarPreferenciasLogin(){
+ const email=document.getElementById("loginEmail"),lembrar=document.getElementById("lembrarEmail");
+ if(!email||!lembrar)return;
+ try{const salvo=localStorage.getItem(EMAIL_LOGIN_KEY)||"";if(salvo){email.value=salvo;lembrar.checked=true;}}
+ catch(e){console.warn("Não foi possível recuperar o e-mail lembrado.",e);}
+ lembrar.addEventListener("change",()=>{
+  try{if(lembrar.checked){const atual=email.value.trim();if(atual)localStorage.setItem(EMAIL_LOGIN_KEY,atual);}else localStorage.removeItem(EMAIL_LOGIN_KEY);}
+  catch(e){console.warn("Não foi possível salvar a preferência de e-mail.",e);}
+ });
+ email.addEventListener("input",()=>{try{if(lembrar.checked)localStorage.setItem(EMAIL_LOGIN_KEY,email.value.trim());}catch(e){}});
+}
+inicializarPreferenciasLogin();
+
 async function entrarFirebase(){
  const msg=document.getElementById("loginMsg");
  const email=document.getElementById("loginEmail").value.trim();
  const senha=document.getElementById("loginSenha").value;
+ const lembrar=document.getElementById("lembrarEmail");
+ try{if(lembrar?.checked)localStorage.setItem(EMAIL_LOGIN_KEY,email);else localStorage.removeItem(EMAIL_LOGIN_KEY);}catch(e){}
  if(!email||!senha){msg.textContent="Informe seu e-mail e sua senha.";return;}
  msg.textContent="Verificando acesso...";
  try{
