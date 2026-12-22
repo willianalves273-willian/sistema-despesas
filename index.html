@@ -758,7 +758,28 @@ function atualizarOpcoesImportacao(){
  if(cs){const old=cs.value;cs.innerHTML='';[...document.getElementById('categoria').options].map(o=>o.value||o.textContent).filter(Boolean).forEach(x=>{const o=document.createElement('option');o.value=x;o.textContent=x;cs.appendChild(o)});cs.value=[...cs.options].some(o=>o.value===old)?old:(cs.options[0]?.value||'SUPERMERCADO');}
 }
 function itensDaVendaImportada(v){return Array.isArray(v?.itens)?v.itens:(Array.isArray(v?.items)?v.items:[])}
-function valorItemVendaImportada(i){const q=Number(i.quantidade)||1;return Number(i.total_item??i.subtotal??i.valor_total??(Number(i.preco??i.valor??i.preco_unitario??0)*q))||0}
+function valorBrutoItemVendaImportada(i){const q=Number(i.quantidade)||1;return Number(i.total_item??i.subtotal??i.valor_total??(Number(i.preco??i.valor??i.preco_unitario??0)*q))||0}
+function calcularValoresLiquidosImportacao(v,itens){
+ const brutos=itens.map(valorBrutoItemVendaImportada);
+ const somaBruta=brutos.reduce((a,b)=>a+b,0);
+ const subtotalInformado=Number(v?.subtotal);
+ const subtotal=Number.isFinite(subtotalInformado)&&subtotalInformado>=0?subtotalInformado:somaBruta;
+ const totalInformado=Number(v?.total);
+ const descontoInformado=Number(v?.desconto);
+ const desconto=Math.min(Math.max(0,Number.isFinite(descontoInformado)?descontoInformado:0),subtotal);
+ const totalLiquido=Number.isFinite(totalInformado)&&totalInformado>=0?totalInformado:Math.max(0,subtotal-desconto);
+ // Rateia o desconto geral proporcionalmente ao valor bruto de cada produto.
+ // O último item absorve eventual diferença de centavos para fechar exatamente o total da venda.
+ let descontoDistribuido=0;
+ return brutos.map((bruto,i)=>{
+   let desc=0;
+   if(i===brutos.length-1) desc=Math.max(0,Math.min(bruto,Number((desconto-descontoDistribuido).toFixed(2))));
+   else if(somaBruta>0){desc=Math.min(bruto,Number((desconto*bruto/somaBruta).toFixed(2)));descontoDistribuido+=desc;}
+   const liquido=Number(Math.max(0,bruto-desc).toFixed(2));
+   return {bruto:Number(bruto.toFixed(2)),desconto:Number(desc.toFixed(2)),liquido};
+ });
+}
+function valorItemVendaImportada(i){return valorBrutoItemVendaImportada(i)}
 async function buscarVendaParaImportar(){
  const status=document.getElementById('importVendaStatus'), box=document.getElementById('importVendaItens');
  const n=document.getElementById('importVendaNumero').value.trim();
@@ -774,25 +795,27 @@ async function buscarVendaParaImportar(){
   const identificador=String(v.id??v.numero??n);
   const duplicada=[...lerLancamentos(),...despesas,...historico].some(x=>String(x.origemVendaId??'')===identificador || (String(x.origemVendaNumero??'')===String(v.numero??n) && x.origemVendaSistema==='sistema_vendas'));
   if(duplicada)throw new Error('Esta venda já foi importada ou já consta entre as despesas. A importação duplicada foi bloqueada.');
-  vendaSelecionadaImportacao={venda:v,itens,identificador};
+  const valoresLiquidos=calcularValoresLiquidosImportacao(v,itens);
+  vendaSelecionadaImportacao={venda:v,itens,identificador,valoresLiquidos};
   const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  box.innerHTML='<table style="min-width:900px"><thead><tr><th>Produto</th><th>Qtd.</th><th>Valor</th><th>Responsabilidade</th><th>José (R$)</th><th>Willian (R$)</th></tr></thead><tbody>'+itens.map((it,i)=>{const q=Number(it.quantidade)||1,tot=valorItemVendaImportada(it),id='imp_'+i;return `<tr><td>${esc(it.nome??it.produto??it.name??('Produto '+(i+1)))}</td><td>${q}</td><td>${dinheiroSeguro(tot)}</td><td><select id="${id}_resp" onchange="ajustarItemImportado(${i})"><option value="JOSÉ">José</option><option value="DIVIDIDO">Dividido igual</option><option value="PARCIAL">Parcial</option><option value="WILLIAN">Willian</option></select></td><td><input id="${id}_j" type="number" min="0" step="0.01" value="${tot.toFixed(2)}" oninput="validarParcialImportado(${i})"></td><td><input id="${id}_w" type="number" min="0" step="0.01" value="0.00" oninput="validarParcialImportado(${i})"></td></tr>`}).join('')+'</tbody></table>';
-  status.textContent=`Venda nº ${v.numero??n} localizada. ${itens.length} item(ns) para conferência.`;
+  const totalBruto=valoresLiquidos.reduce((a,x)=>a+x.bruto,0),totalDesconto=valoresLiquidos.reduce((a,x)=>a+x.desconto,0),totalLiquido=valoresLiquidos.reduce((a,x)=>a+x.liquido,0);
+  box.innerHTML='<div class="aviso"><b>Resumo da venda:</b> Bruto: '+dinheiroSeguro(totalBruto)+' &nbsp; Desconto: '+dinheiroSeguro(totalDesconto)+' &nbsp; <b>Valor líquido: '+dinheiroSeguro(totalLiquido)+'</b></div><table style="min-width:1050px"><thead><tr><th>Produto</th><th>Qtd.</th><th>Valor bruto</th><th>Desconto rateado</th><th>Valor líquido</th><th>Responsabilidade</th><th>José (R$)</th><th>Willian (R$)</th></tr></thead><tbody>'+itens.map((it,i)=>{const q=Number(it.quantidade)||1,tot=valoresLiquidos[i].liquido,id='imp_'+i;return `<tr><td>${esc(it.nome??it.produto??it.name??('Produto '+(i+1)))}</td><td>${q}</td><td>${dinheiroSeguro(valoresLiquidos[i].bruto)}</td><td>${dinheiroSeguro(valoresLiquidos[i].desconto)}</td><td><b>${dinheiroSeguro(tot)}</b></td><td><select id="${id}_resp" onchange="ajustarItemImportado(${i})"><option value="JOSÉ">José</option><option value="DIVIDIDO">Dividido igual</option><option value="PARCIAL">Parcial</option><option value="WILLIAN">Willian</option></select></td><td><input id="${id}_j" type="number" min="0" step="0.01" value="${tot.toFixed(2)}" oninput="validarParcialImportado(${i})"></td><td><input id="${id}_w" type="number" min="0" step="0.01" value="0.00" oninput="validarParcialImportado(${i})"></td></tr>`}).join('')+'</tbody></table>';
+  status.textContent=`Venda nº ${v.numero??n} localizada. ${itens.length} item(ns). Desconto de ${dinheiroSeguro(totalDesconto)} considerado na importação.`;
  }catch(e){status.textContent=e.message||'Não foi possível consultar a venda.';}
 }
-function ajustarItemImportado(i){const v=vendaSelecionadaImportacao?.itens?.[i];if(!v)return;const t=valorItemVendaImportada(v),r=document.getElementById('imp_'+i+'_resp').value,j=document.getElementById('imp_'+i+'_j'),w=document.getElementById('imp_'+i+'_w');if(r==='JOSÉ'){j.value=t.toFixed(2);w.value='0.00'}else if(r==='WILLIAN'){j.value='0.00';w.value=t.toFixed(2)}else if(r==='DIVIDIDO'){j.value=(t/2).toFixed(2);w.value=(t-Number(j.value)).toFixed(2)}else{j.value='0.00';w.value=t.toFixed(2)}}
+function ajustarItemImportado(i){const v=vendaSelecionadaImportacao?.itens?.[i];if(!v)return;const t=vendaSelecionadaImportacao.valoresLiquidos?.[i]?.liquido??valorItemVendaImportada(v),r=document.getElementById('imp_'+i+'_resp').value,j=document.getElementById('imp_'+i+'_j'),w=document.getElementById('imp_'+i+'_w');if(r==='JOSÉ'){j.value=t.toFixed(2);w.value='0.00'}else if(r==='WILLIAN'){j.value='0.00';w.value=t.toFixed(2)}else if(r==='DIVIDIDO'){j.value=(t/2).toFixed(2);w.value=(t-Number(j.value)).toFixed(2)}else{j.value='0.00';w.value=t.toFixed(2)}}
 function validarParcialImportado(i){const r=document.getElementById('imp_'+i+'_resp');if(r&&r.value!=='PARCIAL')r.value='PARCIAL'}
 function adicionarVendaImportadaAoLancamento(){
  if(!vendaSelecionadaImportacao){alert('Busque uma venda antes de importar.');return;}
- const {venda:v,itens,identificador}=vendaSelecionadaImportacao;
+ const {venda:v,itens,identificador,valoresLiquidos}=vendaSelecionadaImportacao;
  const fornecedor=document.getElementById('importFornecedor').value,categoria=document.getElementById('importCategoria').value,obs=document.getElementById('importObs').value.trim();
  if(!fornecedor||!categoria){alert('Selecione o fornecedor e a categoria.');return;}
  if(!confirm('Confirme se o fornecedor está correto:\n\n'+fornecedor+'\n\nCategoria: '+categoria+'\n\nDeseja continuar e adicionar os itens desta venda ao lançamento?'))return;
  const novos=[];
  for(let i=0;i<itens.length;i++){
-  const it=itens[i],total=valorItemVendaImportada(it),j=Number(document.getElementById('imp_'+i+'_j').value)||0,w=Number(document.getElementById('imp_'+i+'_w').value)||0,resp=document.getElementById('imp_'+i+'_resp').value;
+  const it=itens[i],total=Number(valoresLiquidos?.[i]?.liquido??valorItemVendaImportada(it)),j=Number(document.getElementById('imp_'+i+'_j').value)||0,w=Number(document.getElementById('imp_'+i+'_w').value)||0,resp=document.getElementById('imp_'+i+'_resp').value;
   if(total<=0||Math.abs(j+w-total)>0.01){alert('Confira a divisão de valores do item '+(i+1)+'. José + Willian precisa ser igual ao total do item.');return;}
-  novos.push({idPendente:'venda_'+identificador+'_'+i+'_'+Date.now(),data:(v.data||v.dataVenda||v.data_venda||'').slice(0,10)||(v.timestampz||v.timestamp?new Date(v.timestampz||v.timestamp).toISOString().slice(0,10):hoje()),fornecedor,nota:String(v.numero??identificador),categoria,produto:String(it.nome??it.produto??it.name??('Produto '+(i+1))),produtoId:String(it.produto_id??it.produtoId??it.id??''),quantidade:Number(it.quantidade)||1,valor:total,responsabilidade:resp,valorJose:j,valorWillian:w,obs,origemVendaSistema:'sistema_vendas',origemVendaId:identificador,origemVendaNumero:String(v.numero??identificador),criadoEm:new Date().toISOString()});
+  novos.push({idPendente:'venda_'+identificador+'_'+i+'_'+Date.now(),data:(v.data||v.dataVenda||v.data_venda||'').slice(0,10)||(v.timestampz||v.timestamp?new Date(v.timestampz||v.timestamp).toISOString().slice(0,10):hoje()),fornecedor,nota:String(v.numero??identificador),categoria,produto:String(it.nome??it.produto??it.name??('Produto '+(i+1))),produtoId:String(it.produto_id??it.produtoId??it.id??''),quantidade:Number(it.quantidade)||1,valor:total,valorBrutoVenda:valoresLiquidos?.[i]?.bruto??total,descontoVenda:valoresLiquidos?.[i]?.desconto??0,responsabilidade:resp,valorJose:j,valorWillian:w,obs,origemVendaSistema:'sistema_vendas',origemVendaId:identificador,origemVendaNumero:String(v.numero??identificador),criadoEm:new Date().toISOString()});
  }
  const lista=lerLancamentos();lista.push(...novos);salvarLancamentos(lista);
  document.getElementById('importVendaStatus').textContent=`${novos.length} item(ns) adicionados ao lançamento. Revise e finalize normalmente.`;
